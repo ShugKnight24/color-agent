@@ -6,7 +6,7 @@ echo Activating virtual environment...
 call .venv\Scripts\activate
 
 echo Installing dependencies using uv...
-uv sync requirements.txt
+uv pip install -r requirements.txt
 
 echo Setup complete! Virtual environment created and dependencies installed.
 echo To activate the virtual environment, run: .venv\Scripts\activate

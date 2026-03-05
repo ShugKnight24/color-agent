@@ -9,6 +9,6 @@ echo Activating virtual environment...
 call .venv\Scripts\activate
 
 echo Installing development dependencies using uv...
-uv sync requirements.txt requirements-dev.txt
+uv pip install -r requirements.txt -r requirements-dev.txt
 
 echo Development setup complete! Development dependencies installed.
