@@ -1,4 +1,4 @@
-# from .models import Locale
+from .models import Locale
 # from .routes import (
 #     create_locale,
 #     get_locale,
@@ -6,22 +6,15 @@
 #     locale_router,
 #     update_locale,
 # )
-# from .schemas import LocaleCreate, LocaleRead, LocaleResponse, LocaleUpdate
-# from .service import LocaleService, Locales, provide_locales_service
+from .schemas import LocaleCreate, LocaleRead, LocaleResponse, LocaleUpdate
+from .service import LocaleService
 
 
-# __all__ = [
-#     "Locale",
-#     "Locales",
-#     "LocaleCreate",
-#     "LocaleRead",
-#     "LocaleResponse",
-#     "LocaleService",
-#     "LocaleUpdate",
-#     "create_locale",
-#     "get_locale",
-#     "list_locales",
-#     "locale_router",
-#     "provide_locales_service",
-#     "update_locale",
-# ]
+__all__ = [
+    "Locale",
+    "LocaleCreate",
+    "LocaleRead",
+    "LocaleResponse",
+    "LocaleService",
+    "LocaleUpdate",
+]

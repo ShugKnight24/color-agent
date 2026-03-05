@@ -1,7 +1,7 @@
 import json
 import sys
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 from uuid import UUID
 
 
@@ -9,35 +9,23 @@ sys.path.append(str(Path(__file__).parent.parent))
 
 import asyncio
 
-from advanced_alchemy.base import ModelProtocol
 from advanced_alchemy.utils.text import slugify
 from api.core.database import DB
 from api.core.logger import get_logger, settings, setup_logging
-from api.domain.analogous import (
-    Analogous,
-)
+from api.domain.analogous.models import Analogous
 from api.domain.enums import ProductLineTypeEnum
-from api.domain.locale import provide_locales_service
-from api.domain.product import (
-    provide_products_service,
-)
-from api.domain.product_line import (
-    ProductLineCreate,
-    provide_product_lines_service,
-)
-from api.domain.product_swatch import (
-    ProductSwatchCreate,
-    provide_product_swatches_service,
-)
-from api.domain.product_variant import (
-    ProductVariantCreate,
-    provide_product_variants_service,
-)
-from api.domain.tag import Tag
-from api.domain.vendor import (
-    VendorCreate,
-    provide_vendors_service,
-)
+from api.domain.locale.service import LocaleService
+from api.domain.product.service import ProductService
+from api.domain.product_line import ProductLineCreate
+from api.domain.product_line.service import ProductLineService
+from api.domain.product_swatch import ProductSwatchCreate
+from api.domain.product_swatch.service import ProductSwatchService
+from api.domain.product_variant import ProductVariantCreate
+from api.domain.product_variant.service import ProductVariantService
+from api.domain.tag.models import Tag
+from api.domain.vendor import VendorCreate
+from api.domain.vendor.service import VendorService
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -45,13 +33,12 @@ setup_logging(json_logs=settings.logger.LOG_JSON_FORMAT, log_level=settings.logg
 logger = get_logger(__name__)
 
 
-T = TypeVar("T", bound=ModelProtocol)
-
-
-async def import_vendor(session: AsyncSession, data: dict[str, Any]):
+async def import_vendor(session: AsyncSession, data: dict[str, Any]) -> None:
     locale_id: UUID | None = None
 
-    async for vendor_service in provide_vendors_service(session):
+    async with VendorService.new(
+        session=session, statement=select(VendorService.Repo.model_type)
+    ) as vendor_service:
         vendor_data = VendorCreate(
             name=data["vendor_name"],
             url=data["vendor_url"],
@@ -63,115 +50,114 @@ async def import_vendor(session: AsyncSession, data: dict[str, Any]):
         )
         vendor = await vendor_service.create(data=vendor_data)
 
-        async for product_line_service in provide_product_lines_service(session):
-            for product_line_item in data.get("product_lines", []):
-                product_line_type = ProductLineTypeEnum.__members__.get(
-                    product_line_item.get("product_line_type", "Mixed"), ProductLineTypeEnum.Mixed
-                )
-                product_line_name = product_line_item["product_line_name"]
+    async with ProductLineService.new(session=session) as product_line_service:
+        for product_line_item in data.get("product_lines", []):
+            product_line_type = ProductLineTypeEnum.__members__.get(
+                product_line_item.get("product_line_type", "Mixed"), ProductLineTypeEnum.Mixed
+            )
+            product_line_name = product_line_item["product_line_name"]
 
-                product_line_model = ProductLineCreate(
-                    **{
-                        "description": product_line_item.get("description", ""),
-                        "marketing_name": product_line_item.get("marketing_name", product_line_name),
-                        "name": product_line_name,
-                        "slug": product_line_item.get("slug", slugify(product_line_name)),
-                        "vendor_slug": product_line_item.get("vendor_slug", None),
-                        "product_line_type": product_line_type,
-                        "vendor_id": vendor.id,
-                    }
-                )
-                product_line = await product_line_service.create(data=product_line_model)
+            product_line_model = ProductLineCreate(
+                **{
+                    "description": product_line_item.get("description", ""),
+                    "marketing_name": product_line_item.get("marketing_name", product_line_name),
+                    "name": product_line_name,
+                    "slug": product_line_item.get("slug", slugify(product_line_name)),
+                    "vendor_slug": product_line_item.get("vendor_slug", None),
+                    "product_line_type": product_line_type,
+                    "vendor_id": vendor.id,
+                }
+            )
+            product_line = await product_line_service.create(data=product_line_model)
 
-                if not product_line:
-                    raise ValueError(f"Failed to create or retrieve product line: {product_line_name}")
+            if not product_line:
+                raise ValueError(f"Failed to create or retrieve product line: {product_line_name}")
 
-                async for product_service in provide_products_service(session):
-                    for product_item in product_line_item.get("products", []):
-                        product_name = product_item["name"]
-                        enum_fields = product_service.get_valid_enum_fields(product_item)
+            async with ProductService.new(session=session) as product_service:
+                for product_item in product_line_item.get("products", []):
+                    product_name = product_item["name"]
+                    enum_fields = product_service.get_valid_enum_fields(product_item)
 
-                        product_model = await product_service.to_model(
-                            {
-                                "name": product_name,
-                                "description": product_item.get("description", ""),
-                                "iscc_nbs_category": product_item["iscc_nbs_category"],
-                                "product_line_id": product_line.id,
-                                "slug": slugify(product_name),
-                                **enum_fields,
-                            }
+                    product_model = await product_service.to_model(
+                        {
+                            "name": product_name,
+                            "description": product_item.get("description", ""),
+                            "iscc_nbs_category": product_item["iscc_nbs_category"],
+                            "product_line_id": product_line.id,
+                            "slug": slugify(product_name),
+                            **enum_fields,
+                        }
+                    )
+
+                    product_tags = product_item.get("tags", [])
+                    if len(product_tags):
+                        product_model.tags.extend(
+                            [
+                                await Tag.as_unique_async(
+                                    session,
+                                    name=tag_item,
+                                    slug=slugify(tag_item),
+                                )
+                                for tag_item in product_tags
+                            ]
                         )
 
-                        product_tags = product_item.get("tags", [])
-                        if len(product_tags):
-                            product_model.tags.extend(
-                                [
-                                    await Tag.as_unique_async(
-                                        session,
-                                        name=tag_item,
-                                        slug=slugify(tag_item),
-                                    )
-                                    for tag_item in product_tags
-                                ]
-                            )
-
-                        analogous_tags = product_item.get("analogous", [])
-                        if len(analogous_tags) > 0:
-                            product_model.analogous.extend(
-                                [
-                                    await Analogous.as_unique_async(
-                                        session,
-                                        name=tag_item,
-                                        slug=slugify(tag_item),
-                                    )
-                                    for tag_item in analogous_tags
-                                ]
-                            )
-
-                        product = await product_service.create(data=product_model)
-
-                        async for swatch_service in provide_product_swatches_service(session):
-                            if isinstance(product_swatch := product_item.get("swatch", None), dict):
-                                swatch_data = ProductSwatchCreate(
-                                    product_id=product.id,
-                                    **product_swatch,
+                    analogous_tags = product_item.get("analogous", [])
+                    if len(analogous_tags) > 0:
+                        product_model.analogous.extend(
+                            [
+                                await Analogous.as_unique_async(
+                                    session,
+                                    name=tag_item,
+                                    slug=slugify(tag_item),
                                 )
-                                await swatch_service.create(data=swatch_data)
+                                for tag_item in analogous_tags
+                            ]
+                        )
 
-                        async for variant_service in provide_product_variants_service(session):
-                            for variant_item in product_item.get("variants", []):
-                                if locale_id is None:
-                                    async for locale_service in provide_locales_service(session):
-                                        current_locale = await locale_service.get_one(
-                                            language_code=variant_item.get("language_code", "en"),
-                                            country_code=variant_item.get("country_code", "US"),
-                                        )
-                                        if current_locale:
-                                            locale_id = current_locale.id
-                                if locale_id is None:
-                                    raise ValueError(
-                                        "Locale ID is not set. Ensure that locales are created before variants."
-                                    )
-                                variant_service.set_valid_enum_fields(variant_item)
-                                variant = ProductVariantCreate(
-                                    **variant_item,
-                                    product_id=product.id,
-                                    locale_id=locale_id,
+                    product = await product_service.create(data=product_model)
+
+                    if isinstance(product_swatch := product_item.get("swatch", None), dict):
+                        async with ProductSwatchService.new(session=session) as swatch_service:
+                            swatch_data = ProductSwatchCreate(
+                                product_id=product.id,
+                                **product_swatch,
+                            )
+                            await swatch_service.create(data=swatch_data)
+
+                    for variant_item in product_item.get("variants", []):
+                        if locale_id is None:
+                            async with LocaleService.new(session=session) as locale_service:
+                                current_locale = await locale_service.get_one(
+                                    language_code=variant_item.get("language_code", "en"),
+                                    country_code=variant_item.get("country_code", "US"),
                                 )
-                                await variant_service.create(data=variant)
+                                if current_locale:
+                                    locale_id = current_locale.id
+                        if locale_id is None:
+                            raise ValueError(
+                                "Locale ID is not set. Ensure that locales are created before variants."
+                            )
+                        async with ProductVariantService.new(session=session) as variant_service:
+                            variant_service.set_valid_enum_fields(variant_item)
+                            variant = ProductVariantCreate(
+                                **variant_item,
+                                product_id=product.id,
+                                locale_id=locale_id,
+                            )
+                            await variant_service.create(data=variant)
 
 
-async def import_data(data):
+async def import_data(data: dict | list) -> None:
     db = DB.instance()
 
     async with db.session_factory() as session:
         try:
             session.begin()
 
-            # await db.drop_all()
             await db.create_all()
 
-            async for locale_service in provide_locales_service(session):
+            async with LocaleService.new(session=session) as locale_service:
                 locales = await locale_service.create_all()
                 print(f"Locales created: {len(locales)}")
 
