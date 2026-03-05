@@ -160,5 +160,6 @@ dmypy.json
 
 .env*
 .flaskenv*
+!.env.example
 !.env.project
 !.env.vault
