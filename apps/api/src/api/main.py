@@ -39,7 +39,13 @@ app.include_router(router)
 # app.middleware("http")(log_request_middleware())
 
 
-@router.get("/")
+@app.get("/health")
+async def health():
+    """Health check endpoint."""
+    return {"status": "ok", "version": settings.app.APP_VERSION}
+
+
+@app.get("/")
 async def root():
     """Root endpoint."""
     logger.info("root_endpoint_accessed")
